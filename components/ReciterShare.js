@@ -1,16 +1,19 @@
 'use client';
 
-const starIcon = (
+import { useEffect, useRef, useState } from 'react';
+
+const PREVIEW_SECONDS = 45;
+
+const playIcon = (
   <svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <path d="M10 2L12.2 7.2L18 7.8L13.6 11.6L14.9 17.2L10 14.2L5.1 17.2L6.4 11.6L2 7.8L7.8 7.2L10 2Z" fill="currentColor" />
+    <path d="M6.5 4.8C6.5 4.1 7.3 3.7 7.9 4.1L15.3 9.3C15.8 9.7 15.8 10.4 15.3 10.7L7.9 15.9C7.3 16.3 6.5 15.9 6.5 15.2V4.8Z" fill="currentColor" />
   </svg>
 );
 
-const dotsIcon = (
+const pauseIcon = (
   <svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-    <circle cx="10" cy="4" r="1.6" fill="currentColor" />
-    <circle cx="10" cy="10" r="1.6" fill="currentColor" />
-    <circle cx="10" cy="16" r="1.6" fill="currentColor" />
+    <rect x="5.5" y="4.5" width="3" height="11" rx="1" fill="currentColor" />
+    <rect x="11.5" y="4.5" width="3" height="11" rx="1" fill="currentColor" />
   </svg>
 );
 
@@ -19,8 +22,57 @@ function initials(name) {
 }
 
 export default function ReciterShare({ reciter }) {
+  const audioRef = useRef(null);
+  const [playingSurah, setPlayingSurah] = useState(null); // surah number currently playing
+  const [progress, setProgress] = useState(0); // 0-1 within the preview window
+  const [showPaywall, setShowPaywall] = useState(false);
+
   const appLink = `quranify://reciter/${reciter.id}`;
   const storeLink = 'https://apps.apple.com/app/id6756227351';
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    function onTimeUpdate() {
+      setProgress(Math.min(audio.currentTime / PREVIEW_SECONDS, 1));
+      if (audio.currentTime >= PREVIEW_SECONDS) {
+        audio.pause();
+        audio.currentTime = 0;
+        setPlayingSurah(null);
+        setProgress(0);
+        setShowPaywall(true);
+      }
+    }
+    function onEnded() {
+      setPlayingSurah(null);
+      setProgress(0);
+    }
+
+    audio.addEventListener('timeupdate', onTimeUpdate);
+    audio.addEventListener('ended', onEnded);
+    return () => {
+      audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('ended', onEnded);
+    };
+  }, []);
+
+  function toggleSurah(surah) {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    if (playingSurah === surah.n) {
+      audio.pause();
+      setPlayingSurah(null);
+      return;
+    }
+
+    audio.src = surah.audioUrl;
+    audio.currentTime = 0;
+    audio.play().catch(() => {});
+    setPlayingSurah(surah.n);
+    setProgress(0);
+  }
 
   function handleDownloadClick(e) {
     e.preventDefault();
@@ -33,6 +85,7 @@ export default function ReciterShare({ reciter }) {
 
   return (
     <div className="page">
+      <audio ref={audioRef} preload="none" />
       <div className="glow" />
 
       <div className="brand-badge">
@@ -47,10 +100,12 @@ export default function ReciterShare({ reciter }) {
           {reciter.photo ? <img src={reciter.photo} alt={reciter.name} /> : initials(reciter.name)}
         </div>
         <div className="reciter-name">{reciter.name}</div>
-        <div className="reciter-country">
-          <span className="flag">{reciter.flag}</span>
-          <span>{reciter.country}</span>
-        </div>
+        {reciter.country && (
+          <div className="reciter-country">
+            {reciter.flag && <span className="flag">{reciter.flag}</span>}
+            <span>{reciter.country}</span>
+          </div>
+        )}
       </div>
 
       <div className="stat-row">
@@ -66,20 +121,44 @@ export default function ReciterShare({ reciter }) {
       </div>
 
       <div className="surah-list">
-        {reciter.surahs.map((s, i) => (
-          <div className="surah-row" key={s.n}>
-            <div className="surah-num">{s.n}</div>
-            <div className="surah-info">
-              <div className="surah-title">
-                <span className="latin">{s.latin}</span>
-                <span className="arabic">{s.arabic}</span>
+        {reciter.surahs.map((s) => {
+          const isPlaying = playingSurah === s.n;
+          const ringDeg = isPlaying ? Math.round(progress * 360) : 0;
+          return (
+            <div className={`surah-row${isPlaying ? ' is-playing' : ''}`} key={s.n}>
+              <div className="surah-num">{s.n}</div>
+              <div className="surah-info">
+                <div className="surah-title">
+                  <span className="latin">{s.latin}</span>
+                  <span className="arabic">{s.arabic}</span>
+                </div>
+                <div className="surah-sub">{s.translation}</div>
               </div>
-              <div className="surah-sub">{s.translation}</div>
+              <button
+                className="play-btn"
+                style={{ '--ring': `${ringDeg}deg` }}
+                onClick={() => toggleSurah(s)}
+                aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
+              >
+                <span className="play-btn-inner">{isPlaying ? pauseIcon : playIcon}</span>
+              </button>
             </div>
-            <div className={`surah-action${i >= 2 ? ' star' : ''}`}>{i < 2 ? dotsIcon : starIcon}</div>
-          </div>
-        ))}
+          );
+        })}
       </div>
+
+      {showPaywall && (
+        <div className="paywall" role="dialog" aria-label="Install to continue listening">
+          <button className="paywall-close" onClick={() => setShowPaywall(false)} aria-label="Close">
+            ×
+          </button>
+          <div className="paywall-title">That was a 45-second preview</div>
+          <div className="paywall-sub">Install Quranify to listen to full surahs, offline</div>
+          <a className="cta-button" href={storeLink} onClick={handleDownloadClick}>
+            Download Quranify
+          </a>
+        </div>
+      )}
 
       <div className="cta-wrap">
         <div className="inner">
